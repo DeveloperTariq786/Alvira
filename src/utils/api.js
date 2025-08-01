@@ -1,170 +1,95 @@
 import config, { logger } from './config';
+import { heroSlides, categories, newArrivalsProducts, summerCollection } from '@/constants/data';
 
 const API_BASE_URL = config.apiUrl;
-
-// Simple in-memory cache
-const cache = {
-  promotions: {
-    data: null,
-    timestamp: null,
-    categoryCache: {} // Cache by category
-  },
-  categories: {
-    data: null,
-    timestamp: null
-  }
-};
-
-// Cache expiration time from config
-const CACHE_EXPIRATION = config.cacheDuration;
-
-/**
- * Check if cache is valid
- * @param {Object} cacheEntry - Cache entry to check
- * @returns {boolean} - Whether the cache is valid
- */
-const isCacheValid = (cacheEntry) => {
-  if (!cacheEntry || !cacheEntry.timestamp) {
-    return false;
-  }
-  
-  const now = Date.now();
-  return now - cacheEntry.timestamp < CACHE_EXPIRATION;
-};
 
 /**
  * Fetch promotions from the API with caching
  * @param {string} category - Optional category filter
- * @param {boolean} forceRefresh - Force refresh the cache
  * @returns {Promise<Array>} - Array of promotion objects
  */
-export const fetchPromotions = async (category = null, forceRefresh = false) => {
-  // Check if we have a valid cache
-  const cacheKey = category ? `category_${category}` : 'all';
-  const cacheEntry = category ? 
-    cache.promotions.categoryCache[cacheKey] : 
-    cache.promotions;
-  
-  if (!forceRefresh && isCacheValid(cacheEntry)) {
-    logger.info('Using cached promotions data');
-    return cacheEntry.data;
-  }
-  
+export const fetchPromotions = async (category = null) => {
   try {
-    const url = category 
-      ? `${API_BASE_URL}/promotions?category=${category}` 
+    const url = category
+      ? `${API_BASE_URL}/promotions?category=${category}`
       : `${API_BASE_URL}/promotions`;
-    
+
     logger.info(`Fetching promotions from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store', // Don't use browser's HTTP cache
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       throw new Error('Failed to fetch promotions');
     }
-    
+
     const data = await response.json();
-    
-    // Update cache
-    const now = Date.now();
-    if (category) {
-      cache.promotions.categoryCache[cacheKey] = {
-        data,
-        timestamp: now
-      };
-    } else {
-      cache.promotions.data = data;
-      cache.promotions.timestamp = now;
-    }
-    
+
     logger.info(`Fetched ${data.length} promotions`);
     return data;
   } catch (error) {
     logger.error('Error fetching promotions:', error);
-    throw error;
+    logger.warn('Using fallback promotions data');
+    return heroSlides;
   }
 };
 
 /**
  * Fetch categories from the API with caching
- * @param {boolean} forceRefresh - Force refresh the cache
  * @returns {Promise<Array>} - Array of category objects
  */
-export const fetchCategories = async (forceRefresh = false) => {
-  // Check if we have a valid cache
-  if (!forceRefresh && isCacheValid(cache.categories)) {
-    logger.info('Using cached categories data');
-    return cache.categories.data;
-  }
-  
+export const fetchCategories = async () => {
   try {
     const url = `${API_BASE_URL}/categories`;
     logger.info(`Fetching categories from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store',
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       throw new Error('Failed to fetch categories');
     }
-    
+
     const data = await response.json();
-    
-    // Update cache
-    cache.categories.data = data;
-    cache.categories.timestamp = Date.now();
-    
+
     logger.info(`Fetched ${data.length} categories`);
     return data;
   } catch (error) {
     logger.error('Error fetching categories:', error);
-    throw error;
+    logger.warn('Using fallback categories data');
+    return categories;
   }
 };
 
 /**
  * Fetch a promotion by ID
  * @param {string} id - Promotion ID
- * @param {boolean} forceRefresh - Force refresh the cache
  * @returns {Promise<Object>} - Promotion object
  */
-export const fetchPromotionById = async (id, forceRefresh = false) => {
-  // Check if we can find it in the cache first
-  if (!forceRefresh && 
-      isCacheValid(cache.promotions) && 
-      cache.promotions.data) {
-    
-    const cachedPromotion = cache.promotions.data.find(promo => promo.id === id);
-    if (cachedPromotion) {
-      logger.info(`Using cached promotion with ID: ${id}`);
-      return cachedPromotion;
-    }
-  }
-  
+export const fetchPromotionById = async (id) => {
   try {
     const url = `${API_BASE_URL}/promotions/${id}`;
     logger.info(`Fetching promotion from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store',
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       throw new Error('Failed to fetch promotion');
     }
-    
+
     const data = await response.json();
     logger.info(`Fetched promotion with ID: ${id}`);
     return data;
@@ -177,14 +102,13 @@ export const fetchPromotionById = async (id, forceRefresh = false) => {
 /**
  * Fetch products from the API with optional filters
  * @param {Object} filters - Optional filters like isBest, isNew, etc.
- * @param {boolean} forceRefresh - Force refresh the cache
  * @returns {Promise<Array>} - Array of product objects
  */
-export const fetchProducts = async (filters = {}, forceRefresh = false) => {
+export const fetchProducts = async (filters = {}) => {
   try {
     // Build query string from filters
     const queryParams = new URLSearchParams();
-    
+
     // Add all filters to query params
     Object.entries(filters).forEach(([key, value]) => {
       // Special handling for category to ensure proper formatting
@@ -196,23 +120,23 @@ export const fetchProducts = async (filters = {}, forceRefresh = false) => {
         queryParams.append(key, value);
       }
     });
-    
+
     const queryString = queryParams.toString();
     const url = `${API_BASE_URL}/products${queryString ? `?${queryString}` : ''}`;
-    
+
     logger.info(`Fetching products from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store',
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       throw new Error('Failed to fetch products');
     }
-    
+
     const data = await response.json();
     logger.info(`Fetched ${data.products.length} products`);
     return data.products;
@@ -224,20 +148,25 @@ export const fetchProducts = async (filters = {}, forceRefresh = false) => {
 
 /**
  * Fetch best-selling products from the API
- * @param {boolean} forceRefresh - Force refresh the cache
  * @returns {Promise<Array>} - Array of best-selling product objects
  */
-export const fetchBestSellingProducts = async (forceRefresh = false) => {
-  return fetchProducts({ isBest: 'true' }, forceRefresh);
+export const fetchBestSellingProducts = async () => {
+  return fetchProducts({ isBest: 'true' });
 };
 
 /**
  * Fetch new arrivals products from the API
- * @param {boolean} forceRefresh - Force refresh the cache
  * @returns {Promise<Array>} - Array of new arrivals product objects
  */
-export const fetchNewArrivalsProducts = async (forceRefresh = false) => {
-  return fetchProducts({ isNew: 'true' }, forceRefresh);
+export const fetchNewArrivalsProducts = async () => {
+  try {
+    const products = await fetchProducts({ isNew: 'true' });
+    return products;
+  } catch (error) {
+    logger.error('Error fetching new arrivals:', error);
+    logger.warn('Using fallback new arrivals data');
+    return newArrivalsProducts;
+  }
 };
 
 /**
@@ -249,18 +178,18 @@ export const fetchProductById = async (id) => {
   try {
     const url = `${API_BASE_URL}/products/${id}`;
     logger.info(`Fetching product from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store',
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       throw new Error(`Failed to fetch product with ID: ${id}`);
     }
-    
+
     const data = await response.json();
     logger.info(`Fetched product with ID: ${id}`);
     return data;
@@ -797,21 +726,21 @@ export const fetchInstagramPosts = async () => {
   try {
     const url = `${API_BASE_URL}/instagram`;
     logger.info(`Fetching Instagram posts from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store',
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       logger.warn(`Instagram API returned status ${response.status}`);
       return []; // Return empty array instead of throwing error
     }
-    
+
     const data = await response.json();
-    
+
     // Check if data is an array, and log appropriate message
     if (Array.isArray(data)) {
       logger.info(`Fetched ${data.length} Instagram posts`);
@@ -833,7 +762,7 @@ export const fetchInstagramPosts = async () => {
           return data.items;
         }
       }
-      
+
       // If we couldn't find an array in the response, log and return an empty array
       logger.warn('Instagram API did not return an array. Got:', typeof data, data);
       return [];
@@ -853,18 +782,18 @@ export const fetchProductReviews = async (productId) => {
   try {
     const url = `${config.apiUrl}/reviews/product/${productId}`;
     logger.info(`Fetching product reviews from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store',
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       throw new Error(`Failed to fetch reviews for product: ${productId}`);
     }
-    
+
     const data = await response.json();
     logger.info(`Fetched ${data.length} reviews for product: ${productId}`);
     return data;
@@ -893,47 +822,32 @@ export const fetchSummerCollection = async () => {
   try {
     const url = `${config.apiUrl}/summer-collection`;
     logger.info(`Fetching summer collection from: ${url}`);
-    
+
     const response = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
       },
-      cache: 'no-store',
+      next: { revalidate: 3600 }, // Revalidate every hour
     });
-    
+
     if (!response.ok) {
       throw new Error('Failed to fetch summer collection');
     }
-    
+
     const responseData = await response.json();
     logger.info('Fetched summer collection data successfully');
-    
+
     // Return the data nested under the 'data' field in the response
     if (responseData.success && responseData.data) {
       return responseData.data;
     }
-    
+
     // Fallback to returning the direct response if it doesn't match the expected format
     return responseData;
   } catch (error) {
     logger.error('Error fetching summer collection:', error);
-    // Return fallback data in case of error
-    return {
-      title: 'The Summer Collection',
-      description: 'Introducing our summer collection - a celebration of light fabrics and vibrant designs.',
-      additionalText: 'Experience the perfect blend of traditional craftsmanship and contemporary design.',
-      buttonText: 'Explore Collection',
-      image: 'https://firebasestorage.googleapis.com/v0/b/draftai-b5cb9.appspot.com/o/Demo%2FWhatsApp%20Image%202025-04-25%20at%206.08.19%20PM.jpeg?alt=media&token=c41b0f44-3b83-4fa3-adba-ee4e9f9ab0aa',
-      categoryId: '4f103d06-71e9-40d8-9c3b-caef0dc5e22c',
-      badgeYear: '2027',
-      badgeText: 'SUMMER COLLECTION',
-      category: {
-        id: '4f103d06-71e9-40d8-9c3b-caef0dc5e22c',
-        name: 'Traditional Wear',
-        image: 'https://firebasestorage.googleapis.com/v0/b/draftai-b5cb9.appspot.com/o/Demo%2FWhatsApp%20Image%202025-04-25%20at%208.43.59%20PM.jpeg?alt=media&token=8474baff-2547-443f-958a-e9a7b6dd208d',
-        type: 'featured'
-      }
-    };
+    logger.warn('Using fallback summer collection data');
+    return summerCollection;
   }
 };
 
